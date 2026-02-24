@@ -1,0 +1,391 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dashboard - قناطر إسنا الجديدة</title>
+    <!-- تضمين المكتبات اللازمة للتشغيل الفوري -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;800;900&family=JetBrains+Mono:wght@700&display=swap" rel="stylesheet">
+    <style>
+        /* خلفية شبكية هندسية (Blueprint Graph Paper) */
+        body { 
+            font-family: 'Cairo', sans-serif; 
+            background-color: #f8fafc; 
+            background-image: 
+                linear-gradient(rgba(203, 213, 225, 0.4) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(203, 213, 225, 0.4) 1px, transparent 1px);
+            background-size: 25px 25px;
+            position: relative; 
+            z-index: 0; 
+        }
+        .font-tech { font-family: 'JetBrains Mono', monospace; }
+        .custom-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+        .custom-scroll::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 4px; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: #94a3b8; border-radius: 4px; }
+        .custom-scroll::-webkit-scrollbar-thumb:hover { background: #64748b; }
+        
+        table { border-collapse: separate; border-spacing: 0; width: 100%; table-layout: fixed; }
+        th, td { border: 1px solid #e2e8f0; word-wrap: break-word; vertical-align: middle; }
+        
+        /* تحسين مظهر الصفوف غير المجدولة */
+        .unscheduled { background-color: #fff1f2 !important; color: #e11d48 !important; font-weight: 800; border-right: 3px solid #e11d48 !important;}
+        
+        /* تأثير الخزان للمربعات الإحصائية */
+        .tank-fill {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            width: 100%;
+            transition: height 1s cubic-bezier(0.4, 0, 0.2, 1);
+            z-index: 0;
+            border-top: 2px solid rgba(255,255,255,0.5);
+        }
+
+        /* أنيميشن نبض القلب ECG */
+        @keyframes ecgMove {
+            from { background-position: 0 0; }
+            to { background-position: -400px 0; }
+        }
+        .ecg-bg {
+            background-image: url("data:image/svg+xml,%3Csvg width='400' height='100' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0 50 L150 50 L160 40 L175 60 L185 10 L200 90 L210 50 L225 40 L235 50 L400 50' fill='none' stroke='%2306b6d4' stroke-width='1.5' stroke-opacity='0.4' /%3E%3C/svg%3E");
+            background-repeat: repeat-x;
+            background-size: 400px 100%;
+            animation: ecgMove 4s linear infinite;
+        }
+    </style>
+</head>
+<body class="antialiased text-slate-800">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useMemo, useRef, useEffect } = React;
+
+        const STORAGE_KEY = 'esna_project_data';
+
+        const INITIAL_TASKS = [
+            { id: "1", itemNum: "1", task: "فترة التجهيزات وتشتمل على إجراءات التعاقد على توريد قطع الغيار والمعدات اللازمة للمشروع من الداخل والخارج وتجهيز الدراسات اللازمة للمشروع والصيانة المبدئية لعلب التجفيف", contractor: "", startDate: "", endDate: "", status: "مجدول", priority: "هامة", notes: "" },
+            { id: "2", itemNum: "2", task: "الصيانة المبدئية وإصلاح الونش القنطري وإصلاح دائرة التحكم (تغيير الوايرات)", contractor: "", startDate: "", endDate: "", status: "مجدول", priority: "هامة", notes: "" }
+        ];
+
+        // دالة تدرج الألوان الذكي بناءً على تاريخ الانتهاء
+        const getTaskBgColor = (endDate, status) => {
+            if (!endDate || status === 'تم الانتهاء' || endDate === 'غير مجدول') return { borderRight: '4px solid transparent' };
+            const today = new Date();
+            today.setHours(0, 0, 0, 0); 
+            const end = new Date(endDate);
+            if (isNaN(end.getTime())) return { borderRight: '4px solid transparent' };
+            end.setHours(0, 0, 0, 0);
+            const diffTime = end.getTime() - today.getTime();
+            const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+            
+            if (diffDays <= 0) {
+                return { backgroundColor: 'rgba(225, 29, 72, 0.25)', borderRight: '4px solid #e11d48' };
+            } else if (diffDays <= 14) {
+                const opacity = 0.25 - ((diffDays / 14) * 0.20);
+                return { backgroundColor: `rgba(225, 29, 72, ${opacity})`, borderRight: '4px solid #fb923c' };
+            }
+            return { borderRight: '4px solid #38bdf8' }; 
+        };
+
+        function App() {
+            const [tasks, setTasks] = useState(() => {
+                const savedData = localStorage.getItem(STORAGE_KEY);
+                return savedData ? JSON.parse(savedData) : INITIAL_TASKS;
+            });
+            const [history, setHistory] = useState([]);
+            const [searchTerm, setSearchTerm] = useState('');
+            const [filterStatus, setFilterStatus] = useState('All');
+            const [editingId, setEditingId] = useState(null);
+            const [editFormData, setEditFormData] = useState(null);
+            const [saveStatus, setSaveStatus] = useState('idle'); 
+            const [currentDate, setCurrentDate] = useState(new Date());
+
+            useEffect(() => {
+                const timer = setInterval(() => setCurrentDate(new Date()), 60000);
+                return () => clearInterval(timer);
+            }, []);
+
+            const handleLocalSave = () => {
+                setSaveStatus('syncing');
+                try {
+                    localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks));
+                    setSaveStatus('saved');
+                    setTimeout(() => setSaveStatus('idle'), 2000);
+                } catch (e) {
+                    console.error("Local Save Error:", e);
+                    setSaveStatus('idle');
+                }
+            };
+
+            const startEditing = (task) => {
+                setEditingId(task.id);
+                setEditFormData({ ...task });
+            };
+
+            const handleUpdateField = (field, value) => {
+                setEditFormData(prev => ({ ...prev, [field]: value }));
+            };
+
+            const saveEdit = () => {
+                if (!editFormData) return;
+                setHistory(prev => [...prev, tasks]);
+                setTasks(prev => prev.map(t => t.id === editingId ? editFormData : t));
+                setEditingId(null);
+                setEditFormData(null);
+            };
+
+            const handleAddNewTask = () => {
+                setHistory(prev => [...prev, tasks]);
+                const nextId = tasks.length > 0 ? Math.max(...tasks.map(t => parseInt(t.id) || 0)) + 1 : 1;
+                const nextNum = tasks.length > 0 ? Math.max(...tasks.map(t => parseInt(t.itemNum) || 0)) + 1 : 1;
+                const newTask = {
+                    id: nextId.toString(),
+                    itemNum: nextNum.toString(), task: "بند جديد - يرجى كتابة الوصف", 
+                    contractor: "", startDate: "", endDate: "", status: "مجدول", priority: "هامة", notes: ""
+                };
+                setTasks(prev => [...prev, newTask]);
+                setEditingId(newTask.id);
+                setEditFormData(newTask);
+            };
+
+            const handleDelete = (id) => {
+                if (!confirm("تأكيد: هل ترغب بحذف هذا البند نهائياً؟")) return;
+                setHistory(prev => [...prev, tasks]);
+                setTasks(prev => prev.filter(t => t.id !== id));
+            };
+
+            const undo = () => {
+                if (history.length === 0) return;
+                const previousTasks = history[history.length - 1];
+                setTasks(previousTasks);
+                setHistory(prev => prev.slice(0, -1));
+            };
+
+            const exportCSV = () => {
+                const headers = ["رقم البند", "الوصف", "المقاول", "تاريخ البدء", "تاريخ الانتهاء", "الحالة", "الملاحظات"];
+                const csvContent = tasks.map(t => [
+                    t.itemNum, (t.task||"").replace(/,/g, ' '), t.contractor, t.startDate || "غير مجدول", 
+                    t.endDate || "غير مجدول", t.status, (t.notes||"").replace(/,/g, ' ')
+                ].join(','));
+                const blob = new Blob(["\ufeff" + [headers.join(','), ...csvContent].join('\n')], { type: 'text/csv;charset=utf-8;' });
+                const link = document.createElement("a");
+                link.href = URL.createObjectURL(blob);
+                link.download = `Project_Plan_Esna_${new Date().toLocaleDateString()}.csv`;
+                link.click();
+            };
+
+            // محرك الترتيب الذكي المحدث
+            const processedTasks = useMemo(() => {
+                let result = tasks.filter(t => 
+                    (filterStatus === 'All' || t.status === filterStatus) &&
+                    ((t.task||"").includes(searchTerm) || (t.itemNum||"").toString().includes(searchTerm))
+                );
+
+                const today = new Date();
+                today.setHours(0, 0, 0, 0);
+
+                return [...result].sort((a, b) => {
+                    // القاعدة 1: البنود المكتملة تنزل للأسفل دائماً
+                    if (a.status === 'تم الانتهاء' && b.status !== 'تم الانتهاء') return 1;
+                    if (a.status !== 'تم الانتهاء' && b.status === 'تم الانتهاء') return -1;
+
+                    const dateA = a.startDate && a.startDate !== 'غير مجدول' ? new Date(a.startDate) : null;
+                    const dateB = b.startDate && b.startDate !== 'غير مجدول' ? new Date(b.startDate) : null;
+
+                    // القاعدة 2: البنود التي لها تاريخ بدء تسبق غير المجدولة
+                    if (dateA && !dateB) return -1;
+                    if (!dateA && dateB) return 1;
+                    
+                    // إذا كان كلاهما غير مجدول، نرتب حسب رقم البند الأصلي
+                    if (!dateA && !dateB) return (parseInt(a.itemNum) || 0) - (parseInt(b.itemNum) || 0);
+
+                    // القاعدة 3: ترتيب حسب القرب من تاريخ اليوم (الأقدم أو الأقرب للتنفيذ يرتفع للأعلى)
+                    return dateA.getTime() - dateB.getTime();
+                });
+            }, [tasks, searchTerm, filterStatus]);
+
+            const stats = useMemo(() => ({
+                total: tasks.length,
+                completed: tasks.filter(t => t.status === 'تم الانتهاء').length,
+                pending: tasks.filter(t => t.status === 'قيد التنفيذ').length,
+                unscheduled: tasks.filter(t => !t.startDate || !t.endDate || t.startDate === 'غير مجدول').length
+            }), [tasks]);
+
+            const completionPercentage = stats.total > 0 ? Math.round((stats.completed / stats.total) * 100) : 0;
+            const PROJECT_END_DATE = new Date('2026-04-14T00:00:00'); 
+            const remainingProjectDays = Math.max(0, Math.ceil((PROJECT_END_DATE.getTime() - currentDate.getTime()) / (1000 * 60 * 60 * 24)));
+
+            return (
+                <div className="container mx-auto px-4 py-8 max-w-[100%] 2xl:max-w-screen-2xl relative">
+                    
+                    {/* Header - Engineering Dashboard with ECG Pulse */}
+                    <div className="bg-slate-900 text-slate-100 p-6 md:p-8 rounded-xl shadow-2xl border-t-4 border-t-cyan-500 mb-8 flex flex-col md:flex-row justify-between items-center gap-6 relative overflow-hidden">
+                        <div className="absolute inset-0 opacity-10 pointer-events-none" style={{ backgroundImage: 'linear-gradient(#fff 1px, transparent 1px), linear-gradient(90deg, #fff 1px, transparent 1px)', backgroundSize: '20px 20px'}}></div>
+                        <div className="absolute inset-0 ecg-bg opacity-30 pointer-events-none"></div>
+                        
+                        <div className="text-right flex flex-col md:flex-row items-center gap-6 w-full md:w-auto z-10">
+                            <div className="bg-slate-800 p-4 rounded-lg border border-slate-700 shadow-inner flex items-center justify-center">
+                                <span className="text-cyan-400 text-3xl font-tech font-black tracking-widest">ESS</span>
+                            </div>
+                            <div>
+                                <h1 className="text-3xl font-black text-white tracking-tight uppercase">To-Do Plan</h1>
+                                <p className="text-sm font-semibold text-slate-400">مشروع قناطر إسنا - لوحة التحكم الذكية</p>
+                            </div>
+                        </div>
+
+                        <div className="flex flex-col items-center justify-center bg-slate-950 border border-slate-700 rounded-lg p-3 md:px-6 shadow-inner w-full md:w-auto z-10 relative">
+                            <div className="absolute -top-2 left-1/2 -translate-x-1/2 bg-slate-900 px-2 text-[10px] text-slate-500 font-tech">TIMELINE</div>
+                            <div className="flex items-baseline gap-2">
+                                <span className={`text-4xl font-tech tracking-wider ${remainingProjectDays <= 30 ? 'text-orange-400' : 'text-cyan-400'}`}>{remainingProjectDays}</span>
+                                <span className="text-slate-500 font-bold text-xs uppercase">Days</span>
+                            </div>
+                        </div>
+
+                        <div className="flex flex-wrap justify-center gap-3 w-full md:w-auto z-10">
+                            <button onClick={undo} disabled={history.length === 0} className={`px-4 py-2 rounded-md font-bold text-sm flex items-center gap-2 border transition-all ${history.length === 0 ? 'bg-slate-800 text-slate-600 border-slate-700 cursor-not-allowed' : 'bg-slate-800 text-orange-400 border-orange-500/50 hover:bg-slate-700'}`}>↩️ تراجع</button>
+                            
+                            <button 
+                                onClick={handleLocalSave} 
+                                className={`px-8 py-2 rounded-md font-black text-sm shadow-2xl transition-all flex items-center gap-2 border-2 ${
+                                    saveStatus === 'saved' ? 'bg-emerald-600 text-white border-emerald-400 scale-105' : 'bg-blue-600 text-white border-blue-400 hover:bg-blue-500 hover:scale-105'
+                                }`}
+                            >
+                                {saveStatus === 'syncing' ? '⌛ جاري الحفظ...' : saveStatus === 'saved' ? '✅ تم الحفظ بالمتصفح' : '💾 حفظ التغيرات'}
+                            </button>
+
+                            <button onClick={exportCSV} className="bg-emerald-600 hover:bg-emerald-500 text-white px-5 py-2 rounded-md font-bold text-sm shadow-lg border border-emerald-400">📊 تصدير CSV</button>
+                            <button onClick={handleAddNewTask} className="bg-white text-slate-900 hover:bg-slate-100 px-5 py-2 rounded-md font-bold text-sm shadow-lg border border-slate-200">➕ إضافة بند</button>
+                        </div>
+                    </div>
+
+                    {/* Stats Boxes */}
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-5 mb-8 text-center">
+                        <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-200 relative overflow-hidden">
+                             <div className="tank-fill bg-slate-100" style={{ height: '100%' }}></div>
+                             <div className="relative z-10">
+                                <p className="text-slate-400 font-bold text-[10px] uppercase mb-1 tracking-widest">إجمالي البنود</p>
+                                <p className="text-3xl font-tech font-bold text-slate-800">{stats.total}</p>
+                             </div>
+                        </div>
+                        <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-200 relative overflow-hidden">
+                             <div className="tank-fill bg-emerald-50" style={{ height: `${completionPercentage}%` }}></div>
+                             <div className="relative z-10">
+                                <p className="text-emerald-600 font-bold text-[10px] uppercase mb-1 tracking-widest">مكتمل</p>
+                                <p className="text-3xl font-tech font-bold text-emerald-600">{stats.completed}</p>
+                             </div>
+                        </div>
+                        <div className="bg-white p-5 rounded-xl shadow-sm border border-slate-200 relative overflow-hidden">
+                             <div className="relative z-10">
+                                <p className="text-amber-600 font-bold text-[10px] uppercase mb-1 tracking-widest">قيد التنفيذ</p>
+                                <p className="text-3xl font-tech font-bold text-amber-600">{stats.pending}</p>
+                             </div>
+                        </div>
+                        <div className="bg-white p-5 rounded-xl shadow-sm border border-red-100 relative overflow-hidden">
+                             <div className="relative z-10">
+                                <p className="text-red-600 font-bold text-[10px] uppercase mb-1 tracking-widest">غير مجدول</p>
+                                <p className="text-3xl font-tech font-bold text-red-600">{stats.unscheduled}</p>
+                             </div>
+                        </div>
+                    </div>
+
+                    <div className="bg-white rounded-xl shadow-md border border-slate-200 overflow-hidden relative">
+                        <div className="p-4 bg-slate-50 border-b flex flex-col md:flex-row gap-4 justify-between items-center text-right text-xs">
+                            <input type="text" placeholder="بحث في البنود..." className="w-full md:w-1/3 p-2 rounded-md border border-slate-300 outline-none focus:border-blue-500 bg-white" onChange={(e) => setSearchTerm(e.target.value)} />
+                            <select className="p-2 rounded-md border border-slate-300 bg-white font-bold outline-none" onChange={(e) => setFilterStatus(e.target.value)}>
+                                <option value="All">يعرض: كافة البنود (الترتيب الذكي)</option>
+                                <option value="قيد التنفيذ">قيد التنفيذ</option>
+                                <option value="مجدول">المجدولة</option>
+                                <option value="تم الانتهاء">المكتملة</option>
+                            </select>
+                        </div>
+
+                        <div className="overflow-x-auto custom-scroll max-h-[600px]">
+                            <table className="w-full text-right border-collapse min-w-[1200px]">
+                                <thead className="sticky top-0 z-30 shadow-sm">
+                                    <tr className="bg-slate-100 text-slate-600 text-[10px] uppercase text-center border-b-2">
+                                        <th className="py-4 px-2 w-16">الكود</th>
+                                        <th className="py-4 px-4 w-[35%]">وصف البند</th>
+                                        <th className="py-4 px-2 w-32">المقاول</th>
+                                        <th className="py-4 px-2 w-36">تاريخ البدء</th>
+                                        <th className="py-4 px-2 w-36">تاريخ الانتهاء</th>
+                                        <th className="py-4 px-2 w-32">الحالة</th>
+                                        <th className="py-4 px-4 w-48">ملاحظات</th>
+                                        <th className="py-4 px-2 w-24">تحكم</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="text-[13px] font-semibold">
+                                    {processedTasks.length === 0 && (
+                                        <tr><td colSpan="8" className="p-10 text-center text-slate-400 bg-slate-50 font-bold italic uppercase tracking-widest">لا توجد بيانات محفوظة</td></tr>
+                                    )}
+                                    {processedTasks.map((task, index) => {
+                                        const isEditing = editingId === task.id;
+                                        const currentData = isEditing ? editFormData : task;
+                                        const bgStyle = !isEditing ? getTaskBgColor(task.endDate, task.status) : {};
+                                        
+                                        return (
+                                            <tr key={task.id} className={`${isEditing ? 'bg-blue-50' : (index % 2 === 0 ? 'bg-white' : 'bg-slate-50')} transition-all hover:bg-slate-100 group`}>
+                                                <td className="p-3 text-center border-l border-b font-tech text-slate-500">
+                                                    {isEditing ? <input className="w-full text-center border p-1 rounded" value={currentData?.itemNum || ''} onChange={e=>handleUpdateField('itemNum', e.target.value)} /> : task.itemNum}
+                                                </td>
+                                                <td className="p-4 border-l border-b leading-relaxed text-slate-700 transition-colors duration-500" style={bgStyle}>
+                                                    {isEditing ? <textarea className="w-full p-2 border rounded h-24" value={currentData?.task || ''} onChange={e=>handleUpdateField('task', e.target.value)} /> : task.task}
+                                                </td>
+                                                <td className="p-3 text-center border-l border-b">
+                                                    {isEditing ? <input className="w-full text-center border p-1 rounded" value={currentData?.contractor || ''} onChange={e=>handleUpdateField('contractor', e.target.value)} /> : (task.contractor || "-")}
+                                                </td>
+                                                <td className={`p-3 text-center border-l border-b ${(!task.startDate || task.startDate === 'غير مجدول') && !isEditing ? 'unscheduled' : 'font-tech text-xs'}`}>
+                                                    {isEditing ? (
+                                                        <div className="flex flex-col gap-1">
+                                                            <input type="date" className="w-full text-center border p-1 rounded bg-white text-xs" value={currentData?.startDate || ''} onChange={e=>handleUpdateField('startDate', e.target.value)} />
+                                                            <button onClick={() => handleUpdateField('startDate', 'غير مجدول')} className="text-[9px] text-red-500 font-bold uppercase underline">غير مجدول</button>
+                                                        </div>
+                                                    ) : (task.startDate || "غير مجدول")}
+                                                </td>
+                                                <td className={`p-3 text-center border-l border-b ${(!task.endDate || task.endDate === 'غير مجدول') && !isEditing ? 'unscheduled' : 'font-tech text-xs'}`}>
+                                                    {isEditing ? (
+                                                        <div className="flex flex-col gap-1">
+                                                            <input type="date" className="w-full text-center border p-1 rounded bg-white text-xs" value={currentData?.endDate || ''} onChange={e=>handleUpdateField('endDate', e.target.value)} />
+                                                            <button onClick={() => handleUpdateField('endDate', 'غير مجدول')} className="text-[9px] text-red-500 font-bold uppercase underline">غير مجدول</button>
+                                                        </div>
+                                                    ) : (task.endDate || "غير مجدول")}
+                                                </td>
+                                                <td className="p-3 text-center border-l border-b">
+                                                    {isEditing ? (
+                                                        <select className="w-full p-1 border rounded bg-white text-xs outline-none" value={currentData?.status || 'مجدول'} onChange={e=>handleUpdateField('status', e.target.value)}>
+                                                            <option value="مجدول">مجدول</option>
+                                                            <option value="قيد التنفيذ">قيد التنفيذ</option>
+                                                            <option value="تم الانتهاء">تم الانتهاء</option>
+                                                        </select>
+                                                    ) : (
+                                                        <span className={`px-3 py-1 rounded-sm text-[10px] font-bold ${task.status === 'تم الانتهاء' ? 'bg-emerald-100 text-emerald-700' : task.status === 'قيد التنفيذ' ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600'}`}>{task.status}</span>
+                                                    )}
+                                                </td>
+                                                <td className="p-4 text-right border-l border-b text-xs text-slate-500 whitespace-pre-wrap">
+                                                    {isEditing ? <textarea className="w-full p-2 border rounded bg-white min-h-[5rem]" value={currentData?.notes || ''} onChange={e=>handleUpdateField('notes', e.target.value)} /> : (task.notes || "-")}
+                                                </td>
+                                                <td className="p-3 text-center border-b">
+                                                    <div className="flex justify-center gap-1 opacity-50 group-hover:opacity-100 transition-opacity">
+                                                        {isEditing ? <button onClick={saveEdit} className="p-2 rounded bg-emerald-500 text-white shadow-sm transition-transform active:scale-95">💾</button> : <button onClick={() => startEditing(task)} className="p-2 rounded bg-slate-200 text-slate-600 hover:bg-blue-500 hover:text-white transition-colors shadow-sm">✎</button>}
+                                                        <button onClick={() => handleDelete(task.id)} className="p-2 rounded bg-slate-200 text-slate-600 hover:bg-red-500 hover:text-white transition-colors shadow-sm">🗑</button>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
